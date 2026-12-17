@@ -39,12 +39,12 @@ async def editor_node(state: NewspaperState, runtime: Runtime[NewspaperContext])
     articles = sorted(state.get("articles", []), key=lambda a: a.get("index", 0))
     if not articles:
         failures = state.get("failures", [])
-        if failures or state.get("rejected"):
-            raise NoArticlesError(
-                f"No stories published. {len(failures)} failed, {state.get('skipped', 0)} skipped, "
-                f"{state.get('rejected', 0)} rejected."
-            )
-        raise NoArticlesError("No news was found for any of your topics. Try broader or more newsworthy topics.")
+        summary = "No stories published."
+        if not failures and not state.get("rejected"):
+            summary = "No news was found for any of your topics. Try broader or more newsworthy topics."
+        raise NoArticlesError(
+            f"{summary} {len(failures)} failed, {state.get('skipped', 0)} skipped, {state.get('rejected', 0)} rejected."
+        )
 
     write = get_stream_writer()
     write({"stage": "edit", "message": "The editor-in-chief is writing today's note"})

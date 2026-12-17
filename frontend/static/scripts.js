@@ -39,6 +39,8 @@ function loadKeys() {
             $('rememberKeys').checked = true;
             return { tavily: saved.tavily || '', providers: saved.providers || {} };
         }
+        // Older versions saved keys by default. Only an explicit opt-in may persist.
+        if (saved !== null) localStorage.removeItem(KEYS_STORAGE_KEY);
     } catch { /* storage unavailable */ }
     return { tavily: '', providers: {} };
 }
@@ -276,7 +278,7 @@ function updateDesk(desk, stage, message) {
     const status = desk.querySelector('.desk-status');
     const steps = desk.querySelectorAll('.steps li');
 
-    if (stage === 'skipped' || stage === 'failed') {
+    if (stage === 'skipped' || stage === 'rejected' || stage === 'failed') {
         desk.classList.add(`is-${stage}`);
         desk.querySelectorAll('.steps li.active').forEach((step) => step.classList.remove('active'));
         status.textContent = message;

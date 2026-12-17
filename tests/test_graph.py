@@ -148,7 +148,7 @@ async def test_all_failed_reports_the_cause(outputs_dir, fake_llm, fake_search):
 
 
 async def test_nothing_found(outputs_dir, fake_llm, fake_search):
-    with pytest.raises(NoArticlesError, match="No news"):
+    with pytest.raises(NoArticlesError, match=r"No news.*0 failed, 2 skipped, 0 rejected"):
         await graph.ainvoke({"topics": [NO_NEWS, OFF_TOPIC], "layout": "layout_2"}, context=context(outputs_dir))
 
 
@@ -197,6 +197,13 @@ async def test_mixed_outcomes_at_revision_limit(outputs_dir, fake_llm, fake_sear
     events = [event async for event in stream_newspaper(topics, "layout_1", ctx)]
     done = events[-1]
     assert (done["articles"], done["skipped"], done["failed"], done["rejected"]) == (1, 2, 1, 2)
+    stages = {event["topic"]: event["stage"] for event in events if event.get("stage") in ("skipped", "rejected")}
+    assert stages == {
+        NO_NEWS: "skipped",
+        OFF_TOPIC: "skipped",
+        "blank rejection": "rejected",
+        "always reject": "rejected",
+    }
     assert fake_llm.calls.count("Critique") == 5
     assert fake_llm.calls.count("ArticleRevision") == 2
     assert len(fake_images) == 1

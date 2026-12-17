@@ -28,7 +28,7 @@ async def critique_node(state: ArticleState, runtime: Runtime[NewspaperContext])
         return {"approved": True, "critique": None}
 
     if not feedback or state.get("revisions", 0) >= ctx.max_revisions:
-        emit(state, "skipped", "The editor declined this draft")
+        emit(state, "rejected", "The editor declined this draft")
         return {"approved": False, "critique": None}
 
     emit(state, "review", f"Editor: {feedback}")
