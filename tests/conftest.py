@@ -93,7 +93,9 @@ class FakeLLM:
                     title="Draft", summary="Two sentences.", paragraphs=["p1 [1]", "p2", "p3"], highlight="h"
                 )
             if schema is Critique:
-                if "Note from the writer" not in text:
+                if topic == "blank rejection":
+                    return Critique(approved=False, feedback=" ")
+                if topic == "always reject" or "Note from the writer" not in text:
                     return Critique(approved=False, feedback="Lead with the news.")
                 return Critique(approved=True, feedback="")
             raise AssertionError(schema)

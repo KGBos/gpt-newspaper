@@ -33,7 +33,7 @@ front page in about a minute. Every claim is cited.
 - **Resilient.** If a topic has no news this week, reporters dig further back. If a story fails, the
   rest of the edition still prints. Transient API errors are retried.
 - **17 languages**, right-to-left included. **Print or save as PDF** with a proper print stylesheet.
-- **Bring your own keys** in the UI (they stay in your browser), or configure them on the server.
+- **Bring your own keys** in the UI (sent to the local server for one edition, with optional browser storage), or configure them on the server.
 - **Web app, API, CLI and LangGraph Studio**, from one codebase.
 
 ## 🚀 Quick start
@@ -68,7 +68,11 @@ docker compose up --build
 ```
 
 Keys can go in a `.env` file (see [`.env.example`](.env.example)) or in the web UI. Editions are saved
-to `./outputs`.
+in the `editions` Docker volume, initialized for UID 10001. Existing host editions stay in
+`./outputs`. To keep using them, retain the original `./outputs:/app/outputs` mount with
+write access for UID 10001. Health returns HTTP 503 if output is unwritable.
+
+The native server and Compose host port listen on 127.0.0.1. Keep this single-user app local.
 </details>
 
 ## 🗞️ How the newsroom works
@@ -153,7 +157,7 @@ curl -N localhost:8000/api/newspaper -H 'Content-Type: application/json' -d '{
 {"type": "progress", "topic": "AI agents", "index": 0, "stage": "plan", "message": "Assigned: “AI agent funding” · “AI agent security”"}
 {"type": "progress", "topic": "AI agents", "index": 0, "stage": "review", "message": "Editor: Lead with the funding news."}
 {"type": "progress", "topic": "AI agents", "index": 0, "stage": "done", "message": "On the front page", "article": {"title": "…", "url": "…"}}
-{"type": "done", "url": "/outputs/run_1760000000_ab12cd/newspaper.html", "articles": 2, "failed": 0}
+{"type": "done", "url": "/outputs/run_1760000000_ab12cd/newspaper.html", "articles": 2, "skipped": 0, "rejected": 0, "failed": 0}
 ```
 
 Optional fields: `api_key` (model provider), `tavily_api_key`, and `image_api_key` override the server's

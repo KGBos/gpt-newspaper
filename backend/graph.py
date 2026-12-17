@@ -36,6 +36,8 @@ from .config import NewspaperContext, public_url
 from .state import ArticleState, Layout, NewspaperState
 
 logger = logging.getLogger(__name__)
+# LangGraph includes raw provider errors and tracebacks in retry notices.
+logging.getLogger("langgraph.pregel._retry").setLevel(logging.WARNING)
 
 # Retry transient failures (rate limits, timeouts, 5xx) on every node that calls an API
 API_RETRY = RetryPolicy(max_attempts=3, initial_interval=1.0)
@@ -68,7 +70,9 @@ def build_article_graph():
     builder.add_conditional_edges("search", route_after_search, {"curate": "curator", "widen": "search", "skip": END})
     builder.add_conditional_edges("curator", route_after_curator, {"write": "writer", "widen": "search", "skip": END})
     builder.add_edge("writer", "critique")
-    builder.add_conditional_edges("critique", route_after_critique, {"revise": "writer", "approve": "illustrator"})
+    builder.add_conditional_edges(
+        "critique", route_after_critique, {"revise": "writer", "approve": "illustrator", "reject": END}
+    )
     builder.add_edge("illustrator", "designer")
     builder.add_edge("designer", END)
     return builder.compile(name="article")
@@ -81,16 +85,18 @@ async def reporter_node(state: ArticleState, runtime: Runtime[NewspaperContext])
     """Run one topic's article subgraph. A failing story is reported, but never sinks the whole edition."""
     try:
         result = await article_graph.ainvoke(state, context=runtime.context)
-        return {"articles": result.get("articles", [])}
+        if result.get("articles"):
+            return {"articles": result["articles"]}
+        return {"rejected": 1} if result.get("approved") is False else {"skipped": 1}
     except Exception as e:
-        logger.warning("Story %r failed", state.get("query"), exc_info=True)
-        message = f"{type(e).__name__}: {e}"
+        logger.warning("Story %s failed (%s)", state.get("index"), type(e).__name__)
+        message = "Story generation failed."
         get_stream_writer()(
             {
                 "topic": state.get("query"),
                 "index": state.get("index"),
                 "stage": "failed",
-                "message": f"This story didn't make it: {message}",
+                "message": message,
             }
         )
         return {"failures": [message]}
@@ -144,5 +150,7 @@ async def stream_newspaper(
         "type": "done",
         "url": public_url(final_state["newspaper_path"]),
         "articles": len(final_state.get("articles", [])),
+        "skipped": final_state.get("skipped", 0),
+        "rejected": final_state.get("rejected", 0),
         "failed": len(final_state.get("failures", [])),
     }

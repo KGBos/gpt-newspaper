@@ -121,8 +121,11 @@ async def test_no_results_widen_the_search(outputs_dir, fake_llm, fake_search):
 
 
 async def test_revision_budget_stops_the_loop(outputs_dir, fake_llm, fake_search):
-    await graph.ainvoke({"topics": ["markets"], "layout": "layout_1"}, context=context(outputs_dir, max_revisions=0))
-    assert "Critique" not in fake_llm.calls and "ArticleRevision" not in fake_llm.calls
+    with pytest.raises(NoArticlesError, match="1 rejected"):
+        await graph.ainvoke(
+            {"topics": ["markets"], "layout": "layout_1"}, context=context(outputs_dir, max_revisions=0)
+        )
+    assert fake_llm.calls.count("Critique") == 1 and "ArticleRevision" not in fake_llm.calls
 
 
 async def test_single_search_skips_the_planner(outputs_dir, fake_llm, fake_search):
@@ -135,17 +138,17 @@ async def test_single_search_skips_the_planner(outputs_dir, fake_llm, fake_searc
 
 async def test_a_failing_story_does_not_sink_the_edition(outputs_dir, fake_llm, fake_search):
     events = [e async for e in stream_newspaper(["robots", EXPLODES], "layout_1", context(outputs_dir))]
-    assert any(e.get("stage") == "failed" and "model exploded" in e["message"] for e in events)
+    assert any(e.get("stage") == "failed" and "model exploded" not in e["message"] for e in events)
     assert events[-1]["type"] == "done" and events[-1]["articles"] == 1 and events[-1]["failed"] == 1
 
 
 async def test_all_failed_reports_the_cause(outputs_dir, fake_llm, fake_search):
-    with pytest.raises(NoArticlesError, match="model exploded"):
+    with pytest.raises(NoArticlesError, match="1 failed"):
         await graph.ainvoke({"topics": [EXPLODES], "layout": "layout_1"}, context=context(outputs_dir))
 
 
 async def test_nothing_found(outputs_dir, fake_llm, fake_search):
-    with pytest.raises(NoArticlesError, match="No news"):
+    with pytest.raises(NoArticlesError, match=r"No news.*0 failed, 2 skipped, 0 rejected"):
         await graph.ainvoke({"topics": [NO_NEWS, OFF_TOPIC], "layout": "layout_2"}, context=context(outputs_dir))
 
 
@@ -158,7 +161,14 @@ async def test_stream_emits_progress_then_done(outputs_dir, fake_llm, fake_searc
     previews = [e["article"] for e in events if e.get("stage") == "done"]
     assert {p["url"] for p in previews} == {"/outputs/run/01-robots.html", "/outputs/run/02-oceans.html"}
     # Articles from parallel branches are merged by the reducer, not overwritten
-    assert events[-1] == {"type": "done", "url": "/outputs/run/newspaper.html", "articles": 2, "failed": 0}
+    assert events[-1] == {
+        "type": "done",
+        "url": "/outputs/run/newspaper.html",
+        "articles": 2,
+        "skipped": 1,
+        "rejected": 0,
+        "failed": 0,
+    }
     assert Path(outputs_dir / "run" / "newspaper.html").exists()
 
 
@@ -179,3 +189,61 @@ def test_cli_reports_setup_errors(monkeypatch, capsys):
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     assert main(["robots"]) == 1
     assert "Tavily API key" in capsys.readouterr().err
+
+
+async def test_mixed_outcomes_at_revision_limit(outputs_dir, fake_llm, fake_search, fake_images, caplog):
+    topics = ["markets", NO_NEWS, OFF_TOPIC, EXPLODES, "blank rejection", "always reject"]
+    ctx = context(outputs_dir, max_revisions=1, image_style="ink", image_api_key="fake")
+    events = [event async for event in stream_newspaper(topics, "layout_1", ctx)]
+    done = events[-1]
+    assert (done["articles"], done["skipped"], done["failed"], done["rejected"]) == (1, 2, 1, 2)
+    stages = {event["topic"]: event["stage"] for event in events if event.get("stage") in ("skipped", "rejected")}
+    assert stages == {
+        NO_NEWS: "skipped",
+        OFF_TOPIC: "skipped",
+        "blank rejection": "rejected",
+        "always reject": "rejected",
+    }
+    assert fake_llm.calls.count("Critique") == 5
+    assert fake_llm.calls.count("ArticleRevision") == 2
+    assert len(fake_images) == 1
+    assert "model exploded" not in caplog.text + str(events)
+
+
+@pytest.mark.parametrize("failure", ["brief", "write"])
+async def test_art_fallback_preserves_story(failure, outputs_dir, fake_llm, fake_search, monkeypatch, caplog):
+    from backend.agents import illustrator
+
+    def fail(*args, **kwargs):
+        raise OSError("private-art-error")
+
+    if failure == "brief":
+        monkeypatch.setattr(illustrator, "chat_model", fail)
+    else:
+        monkeypatch.setattr(Path, "write_bytes", fail)
+    ctx = context(outputs_dir, image_style="ink", image_api_key="fake")
+    state = await graph.ainvoke({"topics": ["robots"], "layout": "layout_1"}, context=ctx)
+    [article] = state["articles"]
+    assert article["image"] == "https://img.example.com/robots.jpg" and not article["illustrated"]
+    assert not list(outputs_dir.rglob("*.webp"))
+    assert "private-art-error" not in caplog.text
+
+
+async def test_search_distinguishes_empty_from_error(monkeypatch):
+    from langchain_core.tools import ToolException
+
+    from backend.agents import search
+
+    class FakeTool:
+        def __init__(self, **kwargs):
+            assert kwargs["handle_tool_error"] is False
+
+        async def ainvoke(self, request):
+            if request["query"] == "empty":
+                raise ToolException("No results")
+            return {"error": "private-search-error"}
+
+    monkeypatch.setattr(search, "TavilySearch", FakeTool)
+    assert await search._search("empty", "week", "fake") == {"results": [], "images": []}
+    with pytest.raises(RuntimeError, match=r"^Tavily search failed$"):
+        await search._search("broken", "week", "fake")

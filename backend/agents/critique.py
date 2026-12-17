@@ -9,11 +9,6 @@ from .common import chat_model, emit, format_article, format_sources, today
 
 async def critique_node(state: ArticleState, runtime: Runtime[NewspaperContext]) -> dict:
     ctx = runtime.context
-    if state.get("revisions", 0) >= ctx.max_revisions:
-        # Revision budget spent: ship it rather than loop forever
-        emit(state, "review", "Approved for print")
-        return {"critique": None}
-
     emit(state, "review", "The editor is fact-checking the draft")
     writer_note = state.get("writer_note")
     review: Critique = await (CRITIQUE_PROMPT | chat_model(ctx, Critique)).ainvoke(
@@ -28,13 +23,19 @@ async def critique_node(state: ArticleState, runtime: Runtime[NewspaperContext])
     )
 
     feedback = review.feedback.strip()
-    if review.approved or not feedback:
+    if review.approved:
         emit(state, "review", "Approved for print")
-        return {"critique": None}
+        return {"approved": True, "critique": None}
+
+    if not feedback or state.get("revisions", 0) >= ctx.max_revisions:
+        emit(state, "rejected", "The editor declined this draft")
+        return {"approved": False, "critique": None}
 
     emit(state, "review", f"Editor: {feedback}")
-    return {"critique": feedback}
+    return {"approved": False, "critique": feedback}
 
 
 def route_after_critique(state: ArticleState) -> str:
-    return "revise" if state.get("critique") else "approve"
+    if state.get("approved") is True:
+        return "approve"
+    return "revise" if state.get("critique") else "reject"

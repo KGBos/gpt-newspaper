@@ -13,9 +13,20 @@ MAX_CANDIDATES = 15
 
 
 @lru_cache(maxsize=32)
+def _server_search_tool(time_range: str | None) -> TavilySearch:
+    return _build_search_tool(time_range, None)
+
+
 def get_search_tool(time_range: str | None, api_key: str | None = None) -> TavilySearch:
+    if api_key:
+        return _build_search_tool(time_range, api_key)
+    return _server_search_tool(time_range)
+
+
+def _build_search_tool(time_range: str | None, api_key: str | None) -> TavilySearch:
     kwargs = {"tavily_api_key": api_key} if api_key else {}
     return TavilySearch(
+        handle_tool_error=False,  # Let _search distinguish no results from a provider failure.
         topic="news",
         max_results=8,
         time_range=time_range,
@@ -39,7 +50,7 @@ async def _search(query: str, time_range: str | None, api_key: str | None = None
         # langchain-tavily raises when there are no results
         return {"results": [], "images": []}
     if "error" in response:
-        raise RuntimeError(f"Tavily search failed: {response['error']}")
+        raise RuntimeError("Tavily search failed")
     return response
 
 

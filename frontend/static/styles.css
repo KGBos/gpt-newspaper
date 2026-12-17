@@ -221,7 +221,7 @@ form .primary { width: 100%; }
     overflow-wrap: anywhere;
 }
 .desk.is-done .desk-status { color: var(--ok); }
-.desk.is-skipped, .desk.is-failed { opacity: .6; }
+.desk.is-skipped, .desk.is-rejected, .desk.is-failed { opacity: .6; }
 .desk.is-failed .desk-status { color: var(--accent); }
 .desk.is-skipped .desk-topic { text-decoration: line-through; }
 .desk-status q { font-style: italic; color: var(--ink-soft); }

@@ -58,6 +58,7 @@ class ArticleState(TypedDict, total=False):
     summary: str
     paragraphs: list[str]
     highlight: str
+    approved: bool
     critique: str | None
     writer_note: str | None
     revisions: int
@@ -69,6 +70,8 @@ class NewspaperState(TypedDict, total=False):
     layout: Layout
     # Every reporter appends to these in parallel; the reducer merges them
     articles: Annotated[list[Article], operator.add]
+    skipped: Annotated[int, operator.add]
+    rejected: Annotated[int, operator.add]
     failures: Annotated[list[str], operator.add]
     editors_note: str
     newspaper_html: str

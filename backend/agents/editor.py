@@ -30,7 +30,7 @@ async def _editors_note(articles, ctx: NewspaperContext) -> str:
         return result.note.strip()
     except Exception:
         # A missing editor's note should never cost the reader their newspaper
-        logger.warning("Could not write the editor's note", exc_info=True)
+        logger.warning("Could not write the editor's note")
         return ""
 
 
@@ -39,9 +39,12 @@ async def editor_node(state: NewspaperState, runtime: Runtime[NewspaperContext])
     articles = sorted(state.get("articles", []), key=lambda a: a.get("index", 0))
     if not articles:
         failures = state.get("failures", [])
-        if failures:
-            raise NoArticlesError(f"Every story failed. First error: {failures[0]}")
-        raise NoArticlesError("No news was found for any of your topics. Try broader or more newsworthy topics.")
+        summary = "No stories published."
+        if not failures and not state.get("rejected"):
+            summary = "No news was found for any of your topics. Try broader or more newsworthy topics."
+        raise NoArticlesError(
+            f"{summary} {len(failures)} failed, {state.get('skipped', 0)} skipped, {state.get('rejected', 0)} rejected."
+        )
 
     write = get_stream_writer()
     write({"stage": "edit", "message": "The editor-in-chief is writing today's note"})

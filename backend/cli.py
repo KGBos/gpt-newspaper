@@ -45,6 +45,8 @@ async def run(args: argparse.Namespace) -> Path:
             path = OUTPUTS_DIR / event["url"].removeprefix("/outputs/")
             log(
                 f"\n✓ {event['articles']} stories on the front page"
+                + (f", {event['skipped']} skipped" if event["skipped"] else "")
+                + (f", {event['rejected']} rejected" if event["rejected"] else "")
                 + (f", {event['failed']} failed" if event["failed"] else "")
             )
             return path
@@ -57,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
         path = asyncio.run(run(args))
     except (SetupError, NoArticlesError) as e:
         print(f"✗ {e}", file=sys.stderr)
+        return 1
+    except Exception:
+        print("✗ Newspaper generation failed.", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
