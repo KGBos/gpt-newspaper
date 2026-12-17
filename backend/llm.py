@@ -43,7 +43,17 @@ def has_server_key(provider: str | None) -> bool:
 
 
 @lru_cache(maxsize=16)
+def _server_chat_model(model: str, temperature: float | None) -> BaseChatModel:
+    return _build_chat_model(model, temperature, None)
+
+
 def get_chat_model(model: str, temperature: float | None = None, api_key: str | None = None) -> BaseChatModel:
+    if api_key:
+        return _build_chat_model(model, temperature, api_key)
+    return _server_chat_model(model, temperature)
+
+
+def _build_chat_model(model: str, temperature: float | None, api_key: str | None) -> BaseChatModel:
     """Build any LangChain chat model from a "<provider>:<model>" string.
 
     Examples: "openai:gpt-5.4-mini", "anthropic:claude-sonnet-5-5",

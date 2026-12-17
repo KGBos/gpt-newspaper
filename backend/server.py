@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from tempfile import TemporaryFile
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
@@ -140,6 +141,12 @@ def config() -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
+    try:
+        with TemporaryFile(dir=OUTPUTS_DIR) as probe:
+            probe.write(b"1")
+            probe.flush()
+    except OSError:
+        raise HTTPException(503, "Edition output is not writable.") from None
     return {"status": "ok", "version": __version__}
 
 
@@ -186,9 +193,9 @@ async def create_newspaper(request: NewspaperRequest) -> StreamingResponse:
                 yield json.dumps(event) + "\n"
         except NoArticlesError as e:
             yield json.dumps({"type": "error", "message": str(e)}) + "\n"
-        except Exception as e:
-            logger.exception("Newspaper generation failed")
-            yield json.dumps({"type": "error", "message": f"{type(e).__name__}: {e}"}) + "\n"
+        except Exception:
+            logger.error("Newspaper generation failed")
+            yield json.dumps({"type": "error", "message": "Newspaper generation failed."}) + "\n"
         finally:
             slots.release()
 
@@ -206,6 +213,9 @@ async def generate_newspaper(request: NewspaperRequest) -> dict:
                 return {"path": event["url"]}
     except NoArticlesError as e:
         raise HTTPException(422, str(e)) from e
+    except Exception:
+        logger.error("Newspaper generation failed")
+        raise HTTPException(500, "Newspaper generation failed.") from None
     finally:
         slots.release()
     raise HTTPException(500, "Newspaper generation did not finish")

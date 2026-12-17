@@ -47,10 +47,10 @@ def make_context(
 
     try:
         get_chat_model(model, settings.llm_temperature, api_key)
-    except ImportError as e:
-        raise SetupError(f"Missing LangChain integration for “{model}”: {e}") from e
-    except Exception as e:
-        raise SetupError(f"Could not load model “{model}”: {e}") from e
+    except ImportError:
+        raise SetupError(f"Missing LangChain integration for “{model}”.") from None
+    except Exception:
+        raise SetupError(f"Could not load model “{model}”.") from None
 
     return NewspaperContext(
         model=model,

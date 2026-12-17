@@ -56,7 +56,14 @@ def test_stream_endpoint_and_archive(client):
     assert response.headers["content-type"] == "application/x-ndjson"
     events = read_events(response)
     assert events[0]["type"] == "progress" and events[0]["topic"] == "quantum"
-    assert events[-1] == {"type": "done", "url": "/outputs/run0/newspaper.html", "articles": 1, "failed": 0}
+    assert events[-1] == {
+        "type": "done",
+        "url": "/outputs/run0/newspaper.html",
+        "articles": 1,
+        "skipped": 0,
+        "rejected": 0,
+        "failed": 0,
+    }
     assert client.contexts[-1].language == "French"
 
     page = client.get(events[-1]["url"])
@@ -144,3 +151,48 @@ def test_busy_newsroom(client, monkeypatch):
 def test_slots_are_released(client):
     client.post("/api/newspaper", json={"topics": ["x"]})
     assert server.slots.active == 0
+
+
+def test_output_readiness(client, outputs_dir, monkeypatch):
+    assert client.get("/api/health").status_code == 200
+    assert not list(outputs_dir.iterdir())
+
+    def deny_write(*, dir):
+        assert dir == outputs_dir
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(server, "TemporaryFile", deny_write)
+    assert client.get("/api/health").status_code == 503
+
+
+@pytest.mark.parametrize("endpoint", ["/api/newspaper", "/generate_newspaper"])
+def test_provider_errors_are_private(endpoint, client, monkeypatch, caplog):
+    secret = "private-provider-key"
+
+    async def broken_stream(*args):
+        raise RuntimeError(secret)
+        yield
+
+    monkeypatch.setattr(server, "stream_newspaper", broken_stream)
+    response = client.post(endpoint, json={"topics": ["x"], "api_key": secret})
+    assert "generation failed" in response.text
+    assert secret not in response.text + caplog.text
+    assert server.slots.active == 0
+
+    def broken_setup(*args):
+        raise ValueError(secret)
+
+    monkeypatch.setattr(setup, "get_chat_model", broken_setup)
+    response = client.post(endpoint, json={"topics": ["x"], "api_key": secret})
+    assert response.status_code == 400
+    assert secret not in response.text + caplog.text
+
+
+def test_user_clients_are_not_reused(monkeypatch):
+    from backend import llm
+    from backend.agents import search
+
+    monkeypatch.setattr(llm, "init_chat_model", lambda *args, **kwargs: object())
+    monkeypatch.setattr(search, "TavilySearch", lambda **kwargs: object())
+    assert get_chat_model("fake", api_key="fake") is not get_chat_model("fake", api_key="fake")
+    assert search.get_search_tool("week", "fake") is not search.get_search_tool("week", "fake")

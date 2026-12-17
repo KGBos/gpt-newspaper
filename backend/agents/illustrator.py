@@ -1,5 +1,6 @@
 import logging
-import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from langgraph.runtime import Runtime
 
@@ -25,12 +26,12 @@ async def illustrator_node(state: ArticleState, runtime: Runtime[NewspaperContex
         return {}
 
     emit(state, "design", "The art director is commissioning an illustration")
-    brief: IllustrationBrief = await (ILLUSTRATOR_PROMPT | chat_model(ctx, IllustrationBrief)).ainvoke(
-        {"title": state["title"], "summary": strip_citations(state["summary"]), "language": ctx.language}
-    )
-
-    slot = slot_for(state.get("layout"), state.get("index", 0))
     try:
+        brief: IllustrationBrief = await (ILLUSTRATOR_PROMPT | chat_model(ctx, IllustrationBrief)).ainvoke(
+            {"title": state["title"], "summary": strip_citations(state["summary"]), "language": ctx.language}
+        )
+
+        slot = slot_for(state.get("layout"), state.get("index", 0))
         image = await generate_image(
             ctx.image_model,
             image_prompt(brief.prompt, ctx.image_style, slot),
@@ -38,13 +39,16 @@ async def illustrator_node(state: ArticleState, runtime: Runtime[NewspaperContex
             api_key,
             ctx.image_quality,
         )
-    except Exception as e:
-        logger.warning("Illustration failed for %r", state.get("query"), exc_info=True)
-        emit(state, "design", f"Illustration unavailable ({type(e).__name__}), using the news photo")
+        filename = f"{state.get('index', 0) + 1:02d}-{slugify(state['query'])}.webp"
+        output = Path(ctx.output_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output) as staging:
+            draft = Path(staging) / filename
+            draft.write_bytes(image)
+            draft.replace(output / filename)
+    except Exception:
+        logger.warning("Illustration unavailable, using the news photo")
+        emit(state, "design", "Illustration unavailable, using the news photo")
         return {}
 
-    filename = f"{state.get('index', 0) + 1:02d}-{slugify(state['query'])}.webp"
-    os.makedirs(ctx.output_dir, exist_ok=True)
-    with open(os.path.join(ctx.output_dir, filename), "wb") as f:
-        f.write(image)
     return {"image": filename, "image_alt": brief.alt_text.strip(), "illustrated": True}

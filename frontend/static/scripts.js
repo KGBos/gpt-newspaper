@@ -35,14 +35,17 @@ function savePrefs(prefs) {
 function loadKeys() {
     try {
         const saved = JSON.parse(localStorage.getItem(KEYS_STORAGE_KEY));
-        if (saved) return { tavily: saved.tavily || '', providers: saved.providers || {} };
+        if (saved?.remember === true) {
+            $('rememberKeys').checked = true;
+            return { tavily: saved.tavily || '', providers: saved.providers || {} };
+        }
     } catch { /* storage unavailable */ }
     return { tavily: '', providers: {} };
 }
 
 function persistKeys() {
     try {
-        if ($('rememberKeys').checked) localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(state.keys));
+        if ($('rememberKeys').checked) localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify({ ...state.keys, remember: true }));
         else localStorage.removeItem(KEYS_STORAGE_KEY);
     } catch { /* storage unavailable */ }
 }
@@ -117,7 +120,7 @@ function renderKeys() {
         $('providerKeyHelp').textContent = 'Optional. A key here overrides the server key.';
     } else if (provider in state.serverKeys) {
         input.placeholder = 'Required';
-        $('providerKeyHelp').textContent = `Required for ${name} models. It is saved per provider, so switching models keeps your other keys.`;
+        $('providerKeyHelp').textContent = `Required for ${name} models. Switching models keeps your other keys for this edition.`;
     } else {
         input.placeholder = 'Optional';
         $('providerKeyHelp').textContent = 'Only needed if this provider expects an API key.';
@@ -134,6 +137,7 @@ function renderStatus() {
 }
 
 function setupKeys() {
+    $('rememberKeys').checked = false;
     state.keys = loadKeys();
     $('tavilyKey').value = state.keys.tavily;
 
@@ -353,11 +357,12 @@ function showComposer() {
     $('submitButton').disabled = false;
 }
 
-function showResult({ url, articles, failed }) {
+function showResult({ url, articles, skipped, rejected, failed }) {
     stopTimer();
     document.title = '✓ Your edition is ready · The GPT Newspaper';
     const stories = articles === 1 ? 'one-story' : `${articles}-story`;
-    $('resultTitle').textContent = `Your ${stories} edition is ready` + (failed ? ` (${failed} didn't make it)` : '');
+    const counts = [skipped && `${skipped} skipped`, rejected && `${rejected} rejected`, failed && `${failed} failed`].filter(Boolean);
+    $('resultTitle').textContent = `Your ${stories} edition is ready` + (counts.length ? ` (${counts.join(', ')})` : '');
     $('readLink').href = url;
     $('result').hidden = false;
     $('readLink').focus();
@@ -462,12 +467,18 @@ async function produceNewspaper(event) {
     $('submitButton').disabled = true;
     hideError();
 
+    const body = JSON.stringify({ topics, layout, language, images, model, ...keys });
+    if (!$('rememberKeys').checked) {
+        state.keys = { tavily: '', providers: {} };
+        $('tavilyKey').value = '';
+        renderKeys();
+    }
     let response;
     try {
         response = await fetch('/api/newspaper', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topics, layout, language, images, model, ...keys }),
+            body,
         });
     } catch {
         showError('Could not reach the server. Is it still running?');
